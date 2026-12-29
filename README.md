@@ -12,7 +12,7 @@ Grounded in the curriculum of Halliday & Resnick's *Fundamentals of Physics (10t
 * **Strict Double-Precision Numerics:** All state variables, inertia tensors, thermodynamic properties, and PDE fluxes inside `libDFSimulatorC++.so` are evaluated in 64-bit IEEE 754 `double` precision (53-bit significand) to prevent catastrophic cancellation in long-horizon orbital mechanics, stiff spring-damper ODEs, and incompressible Navier–Stokes projections.
 * **Two-Tier Decoupled Architecture:**
   * **Tier 1 (`src/`):** Compiles all pure mathematical and multiphysics kernels into a standalone shared library (`libDFSimulatorC++.so`) with public headers installed system-wide under `/usr/include/dfsimulatorc++/`.
-  * **Tier 2 (`visualizations/`):** Lightweight OpenGL 3.3 + GLFW + GLAD + Dear ImGui + ImPlot applications inheriting from a unified `ChapterBase` interface that query Tier 1 telemetry in real time.
+  * **Tier 2 (`Visualizations/`):** Lightweight OpenGL 3.3 + GLFW + GLAD + Dear ImGui + ImPlot applications inheriting from a unified `ChapterBase` interface that query Tier 1 telemetry in real time.
 * **Unified 2D Orthographic & 3D Perspective Rendering:** Press `Tab` at any time to toggle instantaneously between 2D schematic views and full 3D perspective camera navigation (`Camera`, `Renderer`).
 * **Runtime Parameter & Medium Mutability:** Click directly on rigid bodies in the viewport to inspect or edit mass, velocity, restitution, and friction at runtime, or switch physical fluid/gas media presets (`Water`, `Syrup`, `MotorOil`, `Honey`, `Mercury`, `AirWind`, `CarbonDioxide`, `Helium`).
 
@@ -75,7 +75,7 @@ sudo apt update
 sudo apt install -y build-essential g++ make libgl1-mesa-dev libglfw3-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
 ```
 
-*(Note: Dear ImGui v 1.93, ImPlot v 1.1, and GLAD sources are self-contained inside `visualizations/common/`.)*
+*(Note: Dear ImGui v 1.93, ImPlot v 1.1, and GLAD sources are self-contained inside `Visualizations/common/`.)*
 
 *(Note: libimgui.a and libimplot.a are available inside `Dependencies`, move them to `usr/lib/`.)*
 ---
@@ -104,7 +104,7 @@ sudo apt install -y build-essential g++ make libgl1-mesa-dev libglfw3-dev libxra
      glad --generator=c --spec=gl --api="gl=3.3" --profile=core --out-path=glad_custom
      ```
 
-2. **Replace the Local GLAD Files in `visualizations/common/glad/`:**
+2. **Replace the Local GLAD Files in `Visualizations/common/glad/`:**
    Copy your newly generated `glad.c`, `glad.h`, and `khrplatform.h` into the repository's common folder:
    ```bash
    cp glad_custom/src/glad.c Visualizations/common/glad/glad.c
@@ -114,10 +114,10 @@ sudo apt install -y build-essential g++ make libgl1-mesa-dev libglfw3-dev libxra
    *(Adjust `#include <KHR/khrplatform.h>` inside `glad.h` if your local layout places `khrplatform.h` alongside `glad.h` or under `KHR/`.)*
 
 3. **Update the System-Installed Header in `/usr/include/dfsimulatorc++/glad/`:**
-   Overwrite the installed header so Tier 2 visualizations pick up your regenerated GLAD loader:
+   Overwrite the installed header so Tier 2 Visualizations pick up your regenerated GLAD loader:
    ```bash
    sudo mkdir -p /usr/include/dfsimulatorc++/glad
-   sudo cp visualizations/common/glad/glad.h /usr/include/dfsimulatorc++/glad/glad.h
+   sudo cp Visualizations/common/glad/glad.h /usr/include/dfsimulatorc++/glad/glad.h
    ```
 
 4. **Rebuild Your Visualization Chapter:**
@@ -145,7 +145,7 @@ ldconfig -p | grep libDFSimulatorC++
 ```
 
 ### 2. Build and Run a Tier 2 Visualization Chapter
-Each simulation folder under `visualizations/` links against `-lDFSimulatorC++`, `-lglfw`, and `-lGL`. To build and launch any chapter simulation (for example, the *Ch11 Side-by-Side Rolling Race*):
+Each simulation folder under `Visualizations/` links against `-lDFSimulatorC++`, `-lglfw`, and `-lGL`. To build and launch any chapter simulation (for example, the *Ch11 Side-by-Side Rolling Race*):
 
 ```bash
 cd "../Visualizations/Ch11 Rolling Torque and Angular Momentum - Rigid Body Inertia Side-by-Side"
