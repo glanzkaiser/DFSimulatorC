@@ -76,7 +76,8 @@ sudo apt install -y build-essential g++ make libgl1-mesa-dev libglfw3-dev libxra
 ```
 
 *(Note: Dear ImGui v 1.93, ImPlot v 1.1, and GLAD sources are self-contained inside `visualizations/common/`.)*
-*(Note: libimgui.a and libimplot.a are available inside `Dependencies` move them to `usr/lib/`.)*
+
+*(Note: libimgui.a and libimplot.a are available inside `Dependencies`, move them to `usr/lib/`.)*
 ---
 
 ## Hardware-Specific GLAD Regeneration (Important)
@@ -151,8 +152,23 @@ cd "../Visualizations/Ch11 Rolling Torque and Angular Momentum - Rigid Body Iner
 make -j\$(nproc)
 ./dfsimulatorC++
 ```
+<img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/inertia.png" width="51%">
 
 ---
+
+## Demos / Examples
+
+<img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/4stroke.gif" width="60%">
+
+<img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/bernoulli.gif" width="60%">
+
+<img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/collision.gif" width="60%">
+
+<img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/doublependulum.gif" width="60%">
+
+<img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/oscillations.gif" width="60%">
+
+<img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/Sound.gif" width="60%">
 
 ## Interactive Viewport Controls
 
@@ -168,6 +184,8 @@ make -j\$(nproc)
 ---
 
 ## The ~385-Page Companion Manual (`DFSimulatorC++.pdf`)
+
+<a href="https://github.com/glanzkaiser/DFSimulatorC/main/DFSimulatorC++.pdf">DFSimulatorC++ Manual</a>
 
 Included in the repository root, **`DFSimulatorC++.pdf`** serves both as a self-contained physics summary and the official developer reference for `DFSimulatorC++`:
 
