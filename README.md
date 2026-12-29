@@ -1,5 +1,4 @@
 # DFSimulatorC v1.0
-Multiphysics simulation library
 
 **DFSimulatorC++** is a modular, double-precision C++17 multiphysics simulation engine (`libDFSimulatorC++.so`) and real-time OpenGL 3.3 visualization suite, paired with **`DFSimulatorC++.pdf`**, a comprehensive **~385-page companion textbook and technical manual**.
 
@@ -183,6 +182,7 @@ make -j\$(nproc)
 
 ---
 
+
 ## The ~385-Page Companion Manual (`DFSimulatorC++.pdf`)
 
 <a href="https://github.com/glanzkaiser/DFSimulatorC/main/DFSimulatorC++.pdf">DFSimulatorC++ Manual</a>
@@ -191,3 +191,16 @@ Included in the repository root, **`DFSimulatorC++.pdf`** serves both as a self-
 
 1. **Part I — Analytical Physics & Derivations (Chapters 1–44):** Complete derivations, TikZ diagrams, worked examples, and master formula appendices covering Classical Mechanics, Gravitation, Fluids, Waves, Thermodynamics, Electromagnetism, Optics, Relativity, and Quantum/Nuclear Physics.
 2. **Part II — Numerical Methods & Architecture Reference:** Detailed mathematical formulations of the symplectic, RK4, FVM, Navier–Stokes, SPH, and PGS solvers in `libDFSimulatorC++.so`, alongside full API tables and annotated C++17 source code listings.
+
+
+## 🖥️ Test Environment & System Specifications
+
+This project was compiled and tested on the following hardware and software environment:
+
+| Component | Specification |
+| :--- | :--- |
+| **Operating System** | GFreya 1.8 (Linux Kernel `5.13.12` `x86_64`) |
+| **Processor (CPU)** | Intel® Core™ i7-720QM @ 1.60 GHz (4 Cores, 8 Threads, 6 MB L3 Cache) |
+| **Architecture** | `x86_64` (32-bit, 64-bit op-modes) |
+| **Memory (RAM)** | 15 GiB |
+| **Compiler** | GCC / `g++` 11.2.0 |
