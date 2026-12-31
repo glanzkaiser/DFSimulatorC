@@ -159,7 +159,7 @@ make -j\$(nproc)
 
 <img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/4stroke.gif" width="60%">
 
-<img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/bernoulli.gif" width="60%">
+<img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/navierstokes.png" width="60%">
 
 <img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/collision.gif" width="60%">
 
@@ -168,6 +168,9 @@ make -j\$(nproc)
 <img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/oscillations.gif" width="60%">
 
 <img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/Sound.gif" width="60%">
+
+<img src="https://github.com/glanzkaiser/DFSimulatorC/blob/main/Images/Tsunami.gif" width="60%">
+
 
 ## Interactive Viewport Controls
 

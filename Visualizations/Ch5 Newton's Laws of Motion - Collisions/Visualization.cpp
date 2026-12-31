@@ -68,8 +68,8 @@ public:
     void stepPhysics(double dt) override {
         world_.step(dt, 8);
 
-        // Record telemetry at ~100 Hz for smooth ImPlot curves
-        if (timeHistory_.empty() || (simTime_ - timeHistory_.back()) >= 0.01) {
+        // Skip the initial 0.02s after reset() so slider re-positioning impulses don't spike the plot
+        if (simTime_ >= 0.02 && (timeHistory_.empty() || (simTime_ - timeHistory_.back()) >= 0.01)) {
             if (timeHistory_.size() >= 1500) {
                 timeHistory_.erase(timeHistory_.begin());
                 keHistory_.erase(keHistory_.begin());
@@ -298,20 +298,41 @@ public:
             return;
         }
 
-        if (ImPlot::BeginPlot("Total Mechanical Kinetic Energy K(t)", ImVec2(-1, 185))) {
-            ImPlot::SetupAxes("Time t (s)", "Kinetic Energy K (J)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        ImGui::Checkbox("Auto-Fit Y-Axis", &autoFitYAxis_);
+        ImGui::SameLine();
+        ImGui::TextDisabled("(Uncheck to manually zoom/pan Y-axis)");
+
+        ImPlotCond yLimitCond = autoFitYAxis_ ? ImPlotCond_Always : ImPlotCond_Once;
+
+        // Automatically detect tight Y-axis bounds from the visible buffer with 12% headroom
+        auto [minKeIt, maxKeIt] = std::minmax_element(keHistory_.begin(), keHistory_.end());
+        double keMin = std::min(0.0, *minKeIt);
+        double keMax = std::max(1.0, *maxKeIt * 1.12);
+
+        if (ImPlot::BeginPlot("Total Mechanical Kinetic Energy K(t)", ImVec2(-1, 175))) {
+            ImPlot::SetupAxes("Time t (s)", "Kinetic Energy K (J)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_None);
+            ImPlot::SetupAxisLimits(ImAxis_Y1, keMin, keMax, yLimitCond);
             ImPlot::PlotLine("K_total (J)", timeHistory_.data(), keHistory_.data(), static_cast<int>(timeHistory_.size()));
             ImPlot::EndPlot();
         }
 
-        if (ImPlot::BeginPlot("Horizontal Momentum px(t) & Velocities vx(t)", ImVec2(-1, 195))) {
-            ImPlot::SetupAxes("Time t (s)", "Momentum / Velocity", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        // Automatically detect tight Y-axis bounds across momentum and velocity curves
+        auto [minPxIt, maxPxIt] = std::minmax_element(pxHistory_.begin(), pxHistory_.end());
+        auto [minV1It, maxV1It] = std::minmax_element(vxBody1History_.begin(), vxBody1History_.end());
+        auto [minV2It, maxV2It] = std::minmax_element(vxBody2History_.begin(), vxBody2History_.end());
+        double pMin = std::min({-0.5, *minPxIt, *minV1It, *minV2It}) * 1.12;
+        double pMax = std::max({ 0.5, *maxPxIt, *maxV1It, *maxV2It}) * 1.12;
+
+        if (ImPlot::BeginPlot("Horizontal Momentum px(t) & Velocities vx(t)", ImVec2(-1, 185))) {
+            ImPlot::SetupAxes("Time t (s)", "Momentum / Velocity", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_None);
+            ImPlot::SetupAxisLimits(ImAxis_Y1, pMin, pMax, yLimitCond);
             ImPlot::PlotLine("p_x Total (kg*m/s)", timeHistory_.data(), pxHistory_.data(), static_cast<int>(timeHistory_.size()));
             ImPlot::PlotLine("Body 1 v_x (m/s)", timeHistory_.data(), vxBody1History_.data(), static_cast<int>(timeHistory_.size()));
             ImPlot::PlotLine("Body 2 v_x (m/s)", timeHistory_.data(), vxBody2History_.data(), static_cast<int>(timeHistory_.size()));
             ImPlot::EndPlot();
         }
     }
+
 
 protected:
     void configureCamera(Camera& camera) override {
@@ -349,11 +370,13 @@ private:
     int spawnPolySides_ = 3;
 
     // Live ImPlot buffers
+    bool autoFitYAxis_ = true;
     std::vector<double> timeHistory_;
     std::vector<double> keHistory_;
     std::vector<double> pxHistory_;
     std::vector<double> vxBody1History_;
     std::vector<double> vxBody2History_;
+
 };
 
 } // namespace dfsim_ui

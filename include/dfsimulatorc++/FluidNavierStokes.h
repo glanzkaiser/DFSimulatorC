@@ -124,6 +124,7 @@ public:
     // dV/dt = Q_in - Q_out(h),  dQ_solute/dt = Q_in * c_in - Q_out(h) * (Q_solute / V)
     void initTank(double tankAreaM2, double initHeightM, double initSoluteKg,
                   double inletAreaM2, double outletAreaM2, const FluidProperties& fluid);
+    void setPipeAreas(double inletAreaM2, double outletAreaM2);
     void setInflowVelocity(double vInMs, double inletSoluteConcKgM3);
     void setAutoMatchOutflow(bool match) { matchInflowToOutflow_ = match; }
     void stepTankRK4(double dt);

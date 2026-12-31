@@ -9,7 +9,8 @@ LIB         = libDFSimulatorC++.so
 SOURCES = MathTypes.cpp Integrators.cpp FVM1D.cpp \
           MechanicsGravity.cpp WavesAcoustics.cpp ThermoKineticEntropy.cpp \
 	  FluidNavierStokes.cpp GasMedium.cpp MultiphysicsCoupling.cpp \
-	  RigidBodyWorld.cpp
+	  RigidBodyWorld.cpp FiniteElementSolver.cpp FiniteVolumeGrid.cpp \
+	  TankBallistics.cpp
 
 OBJS = $(addsuffix .o, $(basename $(notdir $(SOURCES))))
 DEPS = $(OBJS:.o=.d)

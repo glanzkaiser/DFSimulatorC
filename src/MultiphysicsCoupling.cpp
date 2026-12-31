@@ -356,7 +356,7 @@ double DeformableTireMesh::getMaxCompressiveStrain() const {
 FlexibleBowlMultiphysics::FlexibleBowlMultiphysics()
     : milkSph_(0.22, 1030.0) {}
 
-void FlexibleBowlMultiphysics::reset() {
+void FlexibleBowlMultiphysics::reset(bool is2D) {
     bowlDeflection_ = 0.0;
     bowlVelY_ = 0.0;
     grains_.clear();
@@ -364,23 +364,41 @@ void FlexibleBowlMultiphysics::reset() {
     FluidProperties milkProps{FluidType::Water, "Whole Milk", 1030.0, 0.0021, 0.050};
     milkSph_.clear();
     milkSph_.setFluid(milkProps);
-    milkSph_.setDomainBounds({-3.5, -2.5, -2.2}, {3.5, 4.0, 2.2}, true);
+    milkSph_.setDomainBounds({-3.5, -2.5, -3.5}, {3.5, 4.0, 3.5}, is2D);
     milkSph_.setBowlFloor(0.0, bowlBaseY_, bowlRadius_, bowlDepth_, 0.0);
-    milkSph_.spawnBlock({-1.15, -1.55, -0.5}, {1.15, -0.85, 0.5}, 0.14, true);
 
-    spawnCerealBatch(45, true);
+    if (is2D) {
+        milkSph_.spawnBlock({-1.15, -1.55, 0.0}, {1.15, -0.85, 0.0}, 0.14, true);
+    } else {
+        // Spawn a 3D circular pool of SPH milk particles inside the parabolic bowl
+        milkSph_.spawnBlock({-1.15, -1.50, -1.15}, {1.15, -0.95, 1.15}, 0.22, false);
+        auto& pts = milkSph_.getParticlesMutable();
+        pts.erase(std::remove_if(pts.begin(), pts.end(), [&](const SPHParticle& p) {
+            return std::hypot(p.pos.x, p.pos.z) > 1.25;
+        }), pts.end());
+    }
+
+    spawnCerealBatch(45, is2D);
 }
 
 void FlexibleBowlMultiphysics::spawnCerealBatch(int count, bool is2D) {
     std::mt19937 rng(static_cast<unsigned int>(grains_.size() + 42));
-    std::uniform_real_distribution<double> dx(-0.55, 0.55);
+    std::uniform_real_distribution<double> radDist(0.0, 0.58);
+    std::uniform_real_distribution<double> angDist(0.0, 2.0 * Constants::PI);
     std::uniform_real_distribution<double> dy(0.8, 3.2);
-    std::uniform_real_distribution<double> dz(-0.45, 0.45);
     std::uniform_int_distribution<int> colDist(0, 1);
 
     for (int i = 0; i < count; ++i) {
         GranularGrain g;
-        g.pos = {dx(rng), dy(rng), is2D ? 0.0 : dz(rng)};
+        if (is2D) {
+            std::uniform_real_distribution<double> dx(-0.55, 0.55);
+            g.pos = {dx(rng), dy(rng), 0.0};
+        } else {
+            // Cylindrical pouring column matching the Project Chrono cereal stream
+            double r = std::sqrt(radDist(rng)) * 0.65;
+            double th = angDist(rng);
+            g.pos = {r * std::cos(th), dy(rng), r * std::sin(th)};
+        }
         g.vel = {0.0, -1.2, 0.0};
         g.radius = 0.085;
         g.density = 520.0; // Buoyant cereal puffs float on 1030 kg/m^3 milk

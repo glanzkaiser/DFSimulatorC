@@ -86,23 +86,28 @@ void NavierStokes2D::addForceAndDye(double normX, double normY, double fx, doubl
 }
 
 void NavierStokes2D::setBoundary(int b, std::vector<double>& x) {
-    // Top & Bottom no-slip walls
+    // Top & Bottom no-slip walls (u = 0, v = 0; zero-gradient for pressure/scalars)
     for (int i = 1; i <= nx_; ++i) {
-        x[idx(i, 0)]       = (b == 2) ? -x[idx(i, 1)]   : x[idx(i, 1)];
-        x[idx(i, ny_ + 1)] = (b == 2) ? -x[idx(i, ny_)] : x[idx(i, ny_)];
+        x[idx(i, 0)]       = (b == 1 || b == 2) ? -x[idx(i, 1)]   : x[idx(i, 1)];
+        x[idx(i, ny_ + 1)] = (b == 1 || b == 2) ? -x[idx(i, ny_)] : x[idx(i, ny_)];
     }
+
     // Left & Right walls (or open channel inflow/outflow if hasInflowLeft_ is active)
     for (int j = 1; j <= ny_; ++j) {
         if (hasInflowLeft_) {
             if (b == 1) {
-                x[idx(0, j)]       = inflowVx_;
-                x[idx(nx_ + 1, j)] = x[idx(nx_, j)]; // Zero-gradient outflow
+                // Parabolic Poiseuille profile: mean speed = inflowVx_, centerline = 1.5 * inflowVx_
+                double yNorm = (2.0 * (j - 0.5) / ny_) - 1.0;
+                double profile = std::max(0.0, 1.0 - yNorm * yNorm);
+                x[idx(0, j)]       = 1.5 * inflowVx_ * profile;
+                x[idx(nx_ + 1, j)] = x[idx(nx_, j)]; // Zero-gradient velocity outflow
             } else if (b == 2) {
                 x[idx(0, j)]       = 0.0;
                 x[idx(nx_ + 1, j)] = x[idx(nx_, j)];
             } else {
-                x[idx(0, j)]       = (j > ny_ / 3 && j < 2 * ny_ / 3) ? inflowDye_ : 0.0;
-                x[idx(nx_ + 1, j)] = x[idx(nx_, j)];
+                // b == 0 (Pressure p_, Divergence div_, or Dye): zero-gradient inlet, zero-pressure outlet
+                x[idx(0, j)]       = x[idx(1, j)];
+                x[idx(nx_ + 1, j)] = 0.0;
             }
         } else {
             x[idx(0, j)]       = (b == 1) ? -x[idx(1, j)]   : x[idx(1, j)];
@@ -169,19 +174,33 @@ void NavierStokes2D::advect(int b, std::vector<double>& d, const std::vector<dou
 
 void NavierStokes2D::project(std::vector<double>& u, std::vector<double>& v,
                              std::vector<double>& p, std::vector<double>& div) {
+    double invDx2 = 1.0 / (dx_ * dx_);
+    double invDy2 = 1.0 / (dy_ * dy_);
+    double invC   = 1.0 / (2.0 * (invDx2 + invDy2));
+
     #pragma omp parallel for schedule(static)
     for (int j = 1; j <= ny_; ++j) {
         for (int i = 1; i <= nx_; ++i) {
             int id = idx(i, j);
-            div[id] = -0.5 * (dx_ * (u[idx(i + 1, j)] - u[idx(i - 1, j)]) +
-                              dy_ * (v[idx(i, j + 1)] - v[idx(i, j - 1)]));
+            div[id] = -0.5 * ((u[idx(i + 1, j)] - u[idx(i - 1, j)]) / dx_ +
+                              (v[idx(i, j + 1)] - v[idx(i, j - 1)]) / dy_);
             p[id] = 0.0;
         }
     }
     setBoundary(0, div);
     setBoundary(0, p);
 
-    linearSolve(0, p, div, 1.0, 4.0, 24);
+    for (int k = 0; k < 80; ++k) {
+        for (int j = 1; j <= ny_; ++j) {
+            for (int i = 1; i <= nx_; ++i) {
+                int id = idx(i, j);
+                p[id] = (div[id] +
+                         invDx2 * (p[idx(i - 1, j)] + p[idx(i + 1, j)]) +
+                         invDy2 * (p[idx(i, j - 1)] + p[idx(i, j + 1)])) * invC;
+            }
+        }
+        setBoundary(0, p);
+    }
 
     #pragma omp parallel for schedule(static)
     for (int j = 1; j <= ny_; ++j) {
@@ -226,11 +245,17 @@ void NavierStokes2D::step(double dt) {
     project(u_, v_, p_, div_);
 
     // 6. Advect & diffuse passive solute/dye concentration
+    if (hasInflowLeft_) {
+        for (int j = 1; j <= ny_; ++j) {
+            dye_[idx(0, j)] = (j > ny_ / 3 && j < 2 * ny_ / 3) ? inflowDye_ : 0.0;
+        }
+    }
     std::swap(dyePrev_, dye_);
     diffuse(0, dye_, dyePrev_, 1e-5, dt);
     std::swap(dyePrev_, dye_);
     advect(0, dye_, dyePrev_, u_, v_, dt);
 }
+
 
 double NavierStokes2D::getU(int i, int j) const {
     return u_[idx(std::clamp(i + 1, 1, nx_), std::clamp(j + 1, 1, ny_))];
@@ -308,6 +333,12 @@ void FluidSystemSolver::initTank(double tankAreaM2, double initHeightM, double i
     tank_.vOutSpeedMs     = computeEffluxSpeed(fluid_, tank_.fluidHeightM, dOrifice);
     tank_.qOutRateM3s     = matchInflowToOutflow_ ? tank_.qInRateM3s : (outletArea_ * tank_.vOutSpeedMs);
     tank_.reynoldsOrifice = (fluid_.density * tank_.vOutSpeedMs * dOrifice) / std::max(1e-9, fluid_.viscosity);
+}
+
+void FluidSystemSolver::setPipeAreas(double inletAreaM2, double outletAreaM2) {
+    inletArea_  = std::max(1e-6, inletAreaM2);
+    outletArea_ = std::max(1e-6, outletAreaM2);
+    tank_.qInRateM3s = inletArea_ * vIn_;
 }
 
 void FluidSystemSolver::setInflowVelocity(double vInMs, double inletSoluteConcKgM3) {

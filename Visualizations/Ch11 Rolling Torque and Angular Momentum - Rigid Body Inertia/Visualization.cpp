@@ -199,7 +199,7 @@ public:
             if (ImGui::SliderFloat("Slab Width b (m)", &slabB, 0.5f, 3.2f, "%.2f m")) slabWidthB_ = slabB;
         } else {
             if (ImGui::SliderFloat("Radius R (m)", &r, 0.25f, 1.80f, "%.2f m")) radiusR_ = r;
-            if (shapeType_ == RigidShapeType::SolidCylinderAxis || shapeType_ == RigidShapeType::SolidCylinderDiam) {
+            if (shapeType_ == RigidShapeType::SolidCylinderDiam) {
                 if (ImGui::SliderFloat("Cylinder Length L (m)", &len, 0.4f, 3.2f, "%.2f m")) lengthL_ = len;
             }
         }

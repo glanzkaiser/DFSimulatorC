@@ -288,8 +288,8 @@ void RigidBodyWorld::setupPhysicsCarDemo(double motorAngularSpeed) {
     int rearWheel  = createCircle2D("Rear Wheel",  BodyType::Dynamic, {-4.85, -1.1, 0.0}, 0.42, 3.0, carMat);
     int frontWheel = createCircle2D("Front Wheel", BodyType::Dynamic, {-3.15, -1.1, 0.0}, 0.42, 3.0, carMat);
 
-    addWheelMotorJoint(chassis, rearWheel,  {-0.85, -0.5, 0.0}, 450.0, 25.0, motorAngularSpeed, 40.0);
-    addWheelMotorJoint(chassis, frontWheel, { 0.85, -0.5, 0.0}, 450.0, 25.0, motorAngularSpeed, 40.0);
+    addWheelMotorJoint(chassis, rearWheel,  {-0.85, -0.5, 0.0}, 450.0, 25.0, motorAngularSpeed, 75.0);
+    addWheelMotorJoint(chassis, frontWheel, { 0.85, -0.5, 0.0}, 450.0, 25.0, motorAngularSpeed, 75.0);
 }
 
 void RigidBodyWorld::setupElasticCollisionDemo() {
@@ -337,21 +337,38 @@ void RigidBodyWorld::step(double dt, int subSteps) {
             Vec3d delta = worldB - worldA;
             double dist = delta.norm();
 
-            if (dist > 1e-9) {
+            Vec3d relVel = b.getVelocityAtWorldPoint(worldB) - a.getVelocityAtWorldPoint(worldA);
+            Vec3d fSpring{0.0, 0.0, 0.0};
+
+            if (j.isMotorWheel) {
+                // Decompose suspension into chassis local up (soft) and forward/axle (rigid strut)
+                double c = std::cos(a.orientationRad.z);
+                double s = std::sin(a.orientationRad.z);
+                Vec3d chassisRight{c, s, 0.0};
+                Vec3d chassisUp{-s, c, 0.0};
+
+                double dx = delta.dot(chassisRight);
+                double dy = delta.dot(chassisUp) - j.restLength;
+                double vx = relVel.dot(chassisRight);
+                double vy = relVel.dot(chassisUp);
+
+                double fx = -4500.0 * dx - 140.0 * vx; // Stiff horizontal axle guide
+                double fy = -j.stiffnessK * dy - j.dampingB * vy; // Vertical suspension strut
+                fSpring = chassisRight * fx + chassisUp * fy;
+            } else if (dist > 1e-9) {
                 Vec3d dir = delta / dist;
                 double stretch = dist - j.restLength;
-                Vec3d relVel = b.getVelocityAtWorldPoint(worldB) - a.getVelocityAtWorldPoint(worldA);
                 double forceMag = -j.stiffnessK * stretch - j.dampingB * relVel.dot(dir);
-                Vec3d fSpring = dir * forceMag;
+                fSpring = dir * forceMag;
+            }
 
-                if (b.bodyType == BodyType::Dynamic) {
-                    b.forceAccum += fSpring;
-                    b.torqueAccum += (worldB - b.pos).cross(fSpring);
-                }
-                if (a.bodyType == BodyType::Dynamic) {
-                    a.forceAccum -= fSpring;
-                    a.torqueAccum -= (worldA - a.pos).cross(fSpring);
-                }
+            if (b.bodyType == BodyType::Dynamic) {
+                b.forceAccum += fSpring;
+                b.torqueAccum += (worldB - b.pos).cross(fSpring);
+            }
+            if (a.bodyType == BodyType::Dynamic) {
+                a.forceAccum -= fSpring;
+                a.torqueAccum -= (worldA - a.pos).cross(fSpring);
             }
 
             if (j.isMotorWheel && b.bodyType == BodyType::Dynamic) {
@@ -378,10 +395,10 @@ void RigidBodyWorld::step(double dt, int subSteps) {
         for (auto& dj : distanceJoints_) dj.currentTension = 0.0;
         for (auto& pj : pulleyJoints_) pj.currentTension = 0.0;
 
-        // 4. Resolve Collisions & Iterative Rope/Pulley Constraints
-        resolveAllCollisions();
-        for (int iter = 0; iter < 4; ++iter) {
+        // 4. Interleave Constraint & Collision/Friction Solvers
+        for (int iter = 0; iter < 6; ++iter) {
             solveConstraintVelocities(subDt);
+            resolveAllCollisions();
         }
 
         // 5. Position & Orientation Integration
@@ -556,10 +573,31 @@ bool RigidBodyWorld::collidePolygonPolygon(RigidBody& a, RigidBody& b) {
         bestAxis = -bestAxis;
     }
 
-    Vec3d contactPt = 0.5 * (a.pos + b.pos);
+    // Use the dynamic body's deepest contact vertices so a wide static floor/ramp doesn't skew contactPt
+    const std::vector<Vec3d>& contactVerts = (a.bodyType == BodyType::Static) ? vertsB : vertsA;
+    double sign = (a.bodyType == BodyType::Static) ? -1.0 : 1.0;
+
+    double bestProj = -std::numeric_limits<double>::max();
+    for (const auto& v : contactVerts) {
+        bestProj = std::max(bestProj, sign * v.dot(bestAxis));
+    }
+
+    Vec3d sumContact{0.0, 0.0, 0.0};
+    int contactCount = 0;
+    const double faceTol = 1e-3;
+
+    for (const auto& v : contactVerts) {
+        if (sign * v.dot(bestAxis) >= bestProj - faceTol) {
+            sumContact += v;
+            ++contactCount;
+        }
+    }
+
+    Vec3d contactPt = (contactCount > 0) ? (sumContact * (1.0 / contactCount)) : (0.5 * (a.pos + b.pos));
     applyImpulse(a, b, bestAxis, contactPt, minOverlap);
     return true;
 }
+
 
 void RigidBodyWorld::applyImpulse(RigidBody& a, RigidBody& b, const Vec3d& normal,
                                   const Vec3d& contactPt, double penetration) {
@@ -567,8 +605,9 @@ void RigidBodyWorld::applyImpulse(RigidBody& a, RigidBody& b, const Vec3d& norma
     if (invMassSum <= 1e-12) return;
 
     // Positional correction (prevents sinking)
-    const double percent = 0.4;
+    const double percent = 0.2;
     const double slop = 0.002;
+
     Vec3d correction = normal * (std::max(penetration - slop, 0.0) / invMassSum * percent);
     if (a.bodyType == BodyType::Dynamic) a.pos -= correction * a.invMass;
     if (b.bodyType == BodyType::Dynamic) b.pos += correction * b.invMass;
@@ -802,21 +841,22 @@ void RigidBodyWorld::setupPulleyKineticFrictionDemo(double leftMass, double cent
     PhysicsMaterial tableMat{2000.0, 0.05, muK, muK};
     // Horizontal tabletop + two corner pulley wheels (matching your Pulley Kinetic Friction screenshot)
     createBox2D("Tabletop", BodyType::Static, {0.0, -0.25, 0.0}, 7.0, 0.5, 0.0, 0.0, tableMat);
-    createCircle2D("Left Pulley",  BodyType::Static, {-3.6, 0.45, 0.0}, 0.45, 0.0, tableMat);
-    createCircle2D("Right Pulley", BodyType::Static, { 3.6, 0.45, 0.0}, 0.45, 0.0, tableMat);
+    createCircle2D("Left Pulley",  BodyType::Static, {-3.6, 0.0, 0.0}, 0.45, 0.0, tableMat);
+    createCircle2D("Right Pulley", BodyType::Static, { 3.6, 0.0, 0.0}, 0.45, 0.0, tableMat);
 
     // Three dynamic blocks: Left hanging, Center sliding on table, Right hanging
     int leftBlock   = createBox2D("Left Block",   BodyType::Dynamic, {-4.05, -1.6, 0.0}, 0.65, 0.65, 0.0, leftMass, tableMat);
     int centerBlock = createBox2D("Center Block", BodyType::Dynamic, { 0.0,   0.45, 0.0}, 0.90, 0.90, 0.0, centerMass, tableMat);
     int rightBlock  = createBox2D("Right Block",  BodyType::Dynamic, { 4.05, -1.8, 0.0}, 0.65, 0.65, 0.0, rightMass, tableMat);
 
-    // Left cord: Left hanging block <-> Left pulley top tangent <-> Center block left face
-    addPulleyJoint(leftBlock, centerBlock, {-4.05, 0.45, 0.0}, {-3.6, 0.90, 0.0},
-                   {0.0, 0.325, 0.0}, {-0.45, 0.45, 0.0}, 1.0);
+    // Left cord: Left hanging block <-> Left pulley top tangent <-> Center block left centerline
+    addPulleyJoint(leftBlock, centerBlock, {-4.05, 0.0, 0.0}, {-3.6, 0.45, 0.0},
+                   {0.0, 0.325, 0.0}, {-0.45, 0.0, 0.0}, 1.0);
 
-    // Right cord: Center block right face <-> Right pulley top tangent <-> Right hanging block
-    addPulleyJoint(centerBlock, rightBlock, {3.6, 0.90, 0.0}, {4.05, 0.45, 0.0},
-                   {0.45, 0.45, 0.0}, {0.0, 0.325, 0.0}, 1.0);
+    // Right cord: Center block right centerline <-> Right pulley top tangent <-> Right hanging block
+    addPulleyJoint(centerBlock, rightBlock, {3.6, 0.45, 0.0}, {4.05, 0.0, 0.0},
+                   {0.45, 0.0, 0.0}, {0.0, 0.325, 0.0}, 1.0);
+
 }
 
 // =========================================================================
@@ -865,7 +905,7 @@ void RigidBodyWorld::solveConstraintVelocities(double dt) {
         Vec3d impulse = dir * lambda;
 
         // Tension T = -impulse / dt (positive when rope is pulling inward)
-        dj.currentTension = -lambda * invDt;
+        dj.currentTension += -lambda * invDt;
 
         if (a.bodyType == BodyType::Dynamic) {
             a.vel -= impulse * a.invMass;
@@ -928,7 +968,7 @@ void RigidBodyWorld::solveConstraintVelocities(double dt) {
 
         double lambda = -(cDot + bias) / effInvMass;
         // Rope pulls body A toward groundAnchorA (-u1) and body B toward groundAnchorB (-u2)
-        pj.currentTension = std::max(0.0, -lambda * invDt);
+        pj.currentTension += std::max(0.0, -lambda * invDt);
 
         Vec3d impulseA = u1 * lambda;
         Vec3d impulseB = u2 * (pj.ratio * lambda);

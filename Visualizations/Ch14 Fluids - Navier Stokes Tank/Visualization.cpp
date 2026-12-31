@@ -8,6 +8,7 @@
 
 #include <dfsimulatorc++/MathTypes.h>
 #include <dfsimulatorc++/FluidNavierStokes.h>
+#include <dfsimulatorc++/FiniteVolumeGrid.h>
 
 #include "dfsimulatorc++/ChapterBase.h"
 #include "dfsimulatorc++/AppHost.h"
@@ -17,14 +18,17 @@ namespace dfsim_ui {
 class NavierStokesTankChapter : public ChapterBase {
 public:
     NavierStokesTankChapter()
-        : nsSolver_(64, 36, 4.0, 2.25) {}
+        : nsSolver_(64, 36, 4.0, 2.25),
+          fvmSurfaceGrid_(64, 1, 24, 8.0, 1.0, 2.4) {
+        fvmSurfaceGrid_.setMode(dfsim::FvmPhysicsMode::FreeSurfaceWater);
+    }
 
     std::string getWindowTitle() const override {
-        return "DFSimulatorC++ | Chapter VIII (Halliday Ch. 14): 2D/3D Navier-Stokes Flow Tank";
+        return "DFSimulatorC++ | Chapter VIII (Halliday Ch. 14): 2D/3D Navier-Stokes & 2D FVM Flow Tank";
     }
 
     std::string getChapterHeading() const override {
-        return "Fluid Dynamics : Incompressible Navier-Stokes Tank (Inlet/Outlet Flow & Viscosity)";
+        return "Fluid Dynamics : Incompressible Navier-Stokes & 2D FVM Free-Surface Flow Tank";
     }
 
     void reset() override {
@@ -37,6 +41,11 @@ public:
         nsSolver_.reset();
         nsSolver_.setFluid(props);
         nsSolver_.setInflowLeft(inletVelX_, inletDyeConc_);
+
+        // Reset lightweight 2D Shallow-Water FVM surface solver (64 x 1 x 24 = 1,536 cells)
+        fvmSurfaceGrid_.setMode(dfsim::FvmPhysicsMode::FreeSurfaceWater);
+        fvmSurfaceGrid_.setGravity({0.0, -dfsim::Constants::g_EARTH, 0.0});
+        fvmSurfaceGrid_.reset(1.0, 101325.0, 293.15);
 
         // Seed 3D tracer particles inside tank [0, Lx] x [0, Ly] x [-0.7, +0.7]
         std::mt19937 rng(101);
@@ -58,10 +67,34 @@ public:
         if (enableStirrerJet_) {
             double stirFy = 3.5 * std::sin(simTime_ * 3.0);
             nsSolver_.addForceAndDye(0.5, 0.5, 0.0, stirFy * dt, 0.0, 0.25);
+
+            // Couple stirrer oscillation into the 2D FVM free surface
+            fvmSurfaceGrid_.addWaterSplash(0.50, 0.50, 0.018 * std::sin(simTime_ * 3.0) * dt * 60.0, 0.55);
         }
 
-        // Advance Navier-Stokes PDE solver
-        nsSolver_.step(dt);
+        // Couple left inlet jet momentum into the 2D FVM free surface
+        if (inletVelX_ > 0.05) {
+            fvmSurfaceGrid_.addMomentumImpulse(0.06, 0.50, 0.50, {inletVelX_ * 0.04 * dt, 0.0, 0.0}, 0.50);
+        }
+
+        // Advance Navier-Stokes PDE solver with 4x CFL sub-stepping for mass conservation
+        for (int sub = 0; sub < 4; ++sub) {
+            nsSolver_.step(dt * 0.25);
+        }
+
+        // Advance 2D Shallow-Water FVM surface solver (CFL < 0.45) + viscous surface damping
+        fvmSurfaceGrid_.step(dt, 0.45);
+        double viscDamp = dfsim::clampDouble(1.0 - 0.014 * std::log10(1.0 + props.viscosity * 1000.0) * dt * 60.0, 0.92, 0.998);
+        int fvmNx = fvmSurfaceGrid_.getNx();
+        int fvmNz = fvmSurfaceGrid_.getNz();
+        for (int k = 0; k < fvmNz; ++k) {
+            for (int i = 0; i < fvmNx; ++i) {
+                auto& cell = fvmSurfaceGrid_.atMutable(i, 0, k);
+                cell.rho = 1.0 + (cell.rho - 1.0) * viscDamp;
+                cell.u *= viscDamp;
+                cell.w *= viscDamp;
+            }
+        }
 
         // Advect 3D tracer particles through the velocity field
         double lx = 4.0;
@@ -83,10 +116,9 @@ public:
         }
 
         // Measure volumetric inlet & outlet flow rates (per unit tank depth = 1.0 m)
+        // Note: Parabolic Poiseuille inflow spans full height ly = 2.25 m with mean speed inletVelX_
         double dyCell = nsSolver_.getDy();
-        int jStart = ny / 3;
-        int jEnd   = (2 * ny) / 3;
-        double qIn = inletVelX_ * ((jEnd - jStart + 1) * dyCell);
+        double qIn = inletVelX_ * ly;
 
         double qOut = 0.0;
         double dyeFluxOut = 0.0;
@@ -133,77 +165,106 @@ public:
         dfsim::FluidProperties props = dfsim::getFluidPreset(static_cast<dfsim::FluidType>(fluidTypeIdx_));
         Color4 baseFluidCol = getFluidColor(props.type);
 
-        // 1. Render Fluid Cells (Color-mapped by Dye Concentration + Base Fluid Tint)
+        // Extract smooth scalar fields from the Navier-Stokes PDE grid
+        std::vector<double> dyeField(nx * ny);
+        std::vector<double> speedField(nx * ny);
         for (int j = 0; j < ny; ++j) {
             for (int i = 0; i < nx; ++i) {
-                double wx = -4.0 + (i + 0.5) * dxWorld;
-                double wy = -2.25 + (j + 0.5) * dyWorld;
+                int idx = j * nx + i;
+                dyeField[idx] = dfsim::clampDouble(nsSolver_.getDye(i, j), 0.0, 1.0);
+                speedField[idx] = std::hypot(nsSolver_.getU(i, j), nsSolver_.getV(i, j));
+            }
+        }
 
-                double dye = dfsim::clampDouble(nsSolver_.getDye(i, j), 0.0, 1.0);
-                if (dye > 0.02 || !is3D) {
-                    float r = static_cast<float>(baseFluidCol.r * (1.0 - dye) + 0.95 * dye);
-                    float g = static_cast<float>(baseFluidCol.g * (1.0 - dye) + 0.45 * dye);
-                    float b = static_cast<float>(baseFluidCol.b * (1.0 - dye) + 0.15 * dye);
-                    float a = static_cast<float>(0.22 + 0.68 * dye);
+        if (!is3D) {
+            // 2D Mode: Smooth continuous Navier-Stokes dye & speed sheet
+            renderer.drawNavierStokesField(dyeField, speedField, nx, ny,
+                                           -4.0, 4.0, -2.25, 2.25,
+                                           baseFluidCol, simTime_, false);
 
-                    double zDepth = is3D ? (0.15 + 0.65 * dye) : 0.05;
-                    if (!is3D || dye > 0.08) {
-                        renderer.drawBox({wx, wy, 0.0}, {0.5 * dxWorld * 0.98, 0.5 * dyWorld * 0.98, zDepth}, 0.0,
-                                         {r, g, b, a}, {r, g, b, a}, is3D);
+            if (showVelocityField_) {
+                for (int j = 2; j < ny - 2; j += 4) {
+                    for (int i = 2; i < nx - 2; i += 4) {
+                        double wx = -4.0 + (i + 0.5) * dxWorld;
+                        double wy = -2.25 + (j + 0.5) * dyWorld;
+                        dfsim::Vec3d uVec{nsSolver_.getU(i, j), nsSolver_.getV(i, j), 0.0};
+                        if (uVec.normSq() > 1e-4) {
+                            renderer.drawArrow({wx, wy, 0.05},
+                                               {wx + uVec.x * 0.28, wy + uVec.y * 0.28, 0.05},
+                                               {0.95f, 0.95f, 0.45f, 0.85f}, 0.08);
+                        }
                     }
                 }
             }
-        }
 
-        // 2. Render Tank Outer Frame (2D Box or 3D Wireframe Prism)
-        std::vector<dfsim::Vec3d> frontWall = {
-            {-4.0, -2.25,  0.8}, { 4.0, -2.25,  0.8},
-            { 4.0,  2.25,  0.8}, {-4.0,  2.25,  0.8}
-        };
-        renderer.drawPolyline(frontWall, {0.55f, 0.90f, 0.60f, 1.0f}, true);
-        if (is3D) {
-            std::vector<dfsim::Vec3d> backWall = {
-                {-4.0, -2.25, -0.8}, { 4.0, -2.25, -0.8},
-                { 4.0,  2.25, -0.8}, {-4.0,  2.25, -0.8}
-            };
-            renderer.drawPolyline(backWall, {0.55f, 0.90f, 0.60f, 1.0f}, true);
-            for (size_t k = 0; k < 4; ++k) {
-                renderer.drawLine(frontWall[k], backWall[k], {0.55f, 0.90f, 0.60f, 0.8f});
-            }
-        }
-
-        // 3. Render Velocity Field Vector Arrows (Subsampled Grid)
-        if (showVelocityField_) {
-            for (int j = 2; j < ny - 2; j += 4) {
-                for (int i = 2; i < nx - 2; i += 4) {
-                    double wx = -4.0 + (i + 0.5) * dxWorld;
-                    double wy = -2.25 + (j + 0.5) * dyWorld;
-                    dfsim::Vec3d uVec{nsSolver_.getU(i, j), nsSolver_.getV(i, j), 0.0};
-                    if (uVec.normSq() > 1e-4) {
-                        renderer.drawArrow({wx, wy, is3D ? 0.85 : 0.0},
-                                           {wx + uVec.x * 0.28, wy + uVec.y * 0.28, is3D ? 0.85 : 0.0},
-                                           {0.95f, 0.95f, 0.45f, 0.85f}, 0.08);
-                    }
-                }
-            }
-        }
-
-        // 4. Render Flowing Tracer Particles
-        if (showTracers_) {
-            for (const auto& p : tracers_) {
-                dfsim::Vec3d wp{
-                    -4.0 + p.x * scaleX,
-                    -2.25 + p.y * scaleY,
-                    is3D ? p.z : 0.0
-                };
-                if (is3D) {
-                    renderer.drawSphere3D(wp, 0.065, {0.35f, 0.92f, 1.0f, 0.95f});
-                } else {
+            if (showTracers_) {
+                for (const auto& p : tracers_) {
+                    dfsim::Vec3d wp{-4.0 + p.x * scaleX, -2.25 + p.y * scaleY, 0.0};
                     renderer.drawCircleOrCylinder(wp, 0.05, 0.0,
                                                   {0.35f, 0.92f, 1.0f, 0.9f},
                                                   {0.8f, 1.0f, 1.0f, 1.0f}, false);
                 }
             }
+        } else {
+            // 3D Mode: Full X-Y-Z Glass Flow Tank with 2D FVM Free-Surface Waves, Caustics & Refraction
+            double meanSurfaceY = 0.65;
+            renderer.setWaterLevel(meanSurfaceY, simTime_);
+
+            // 1. Render submerged 3D tracer spheres & velocity arrows FIRST so Snell refraction bends them
+            if (showTracers_) {
+                for (const auto& p : tracers_) {
+                    double subY = -2.10 + (p.y / ly) * (meanSurfaceY + 1.95);
+                    dfsim::Vec3d wp{-4.0 + p.x * scaleX, subY, p.z * 1.65};
+                    renderer.drawSphere3D(wp, 0.065, {0.35f, 0.92f, 1.0f, 0.95f});
+                }
+            }
+
+            if (showVelocityField_) {
+                for (int j = 2; j < ny - 2; j += 5) {
+                    for (int i = 2; i < nx - 2; i += 4) {
+                        double wx = -4.0 + (i + 0.5) * dxWorld;
+                        double subY = -2.10 + ((j + 0.5) / ny) * (meanSurfaceY + 1.95);
+                        dfsim::Vec3d uVec{nsSolver_.getU(i, j), nsSolver_.getV(i, j), 0.0};
+                        if (uVec.normSq() > 1e-4) {
+                            renderer.drawArrow({wx, subY, 0.0},
+                                               {wx + uVec.x * 0.28, subY + uVec.y * 0.28, 0.0},
+                                               {0.95f, 0.95f, 0.45f, 0.85f}, 0.08);
+                        }
+                    }
+                }
+            }
+
+            // 2. Extract 2D FVM Shallow-Water heightfield and combine with Navier-Stokes vertical surge
+            std::vector<double> fvmH = fvmSurfaceGrid_.extractWaterHeightfield();
+            int fvmNx = fvmSurfaceGrid_.getNx();
+            int fvmNz = fvmSurfaceGrid_.getNz();
+            std::vector<double> surfaceHeights(fvmH.size(), meanSurfaceY);
+            int topBandJ = (3 * ny) / 4;
+
+            for (int iz = 0; iz < fvmNz; ++iz) {
+                for (int ix = 0; ix < fvmNx; ++ix) {
+                    int fIdx = iz * fvmNx + ix;
+                    double fvmWaveOffset = fvmH[fIdx] - 1.0;
+                    double vVert = nsSolver_.getV(std::min(ix, nx - 1), topBandJ);
+                    double totalY = meanSurfaceY + fvmWaveOffset + 0.08 * vVert;
+                    surfaceHeights[fIdx] = dfsim::clampDouble(totalY, meanSurfaceY - 0.35, meanSurfaceY + 0.45);
+                }
+            }
+
+            // Tint water slightly toward warm dye color while preserving medium alpha
+            double centerDye = dyeField[(ny / 2) * nx + (nx / 2)];
+            double dyeMix = 0.35 * centerDye * inletDyeConc_;
+            Color4 liveFluidCol{
+                static_cast<float>(baseFluidCol.r * (1.0 - dyeMix) + 0.85 * dyeMix),
+                static_cast<float>(baseFluidCol.g * (1.0 - dyeMix) + 0.45 * dyeMix),
+                static_cast<float>(baseFluidCol.b * (1.0 - dyeMix) + 0.20 * dyeMix),
+                baseFluidCol.a
+            };
+
+            // 3. Draw Realistic 3D Water Tank (Snell Refraction + Caustics + Beer-Lambert + Jacobian Foam)
+            renderer.drawWaterSurface(surfaceHeights, fvmNx, fvmNz,
+                                      -4.0, 4.0, -1.2, 1.2, -2.25,
+                                      liveFluidCol, simTime_, true);
         }
     }
 
@@ -216,16 +277,15 @@ public:
                     props.name.c_str(), props.density, props.viscosity);
         ImGui::Text("Inlet Speed v_in = %.2f m/s | Volumetric Flow Q_in = %.4f m^3/s | Reynolds Re = %.1f",
                     inletVelX_, lastQIn_, reNum);
-        ImGui::Text("Measured Outlet Flow Q_out = %.4f m^3/s | Mean Outlet Speed v_out = %.3f m/s | Dye C_out = %.2f",
-                    lastQOut_, lastVOut_, lastCOut_);
+        ImGui::Text("Measured Outlet Flow Q_out = %.4f m^3/s | Mean Outlet Speed v_out = %.3f m/s | FVM Wave Speed = %.2f m/s",
+                    lastQOut_, lastVOut_, fvmSurfaceGrid_.computeMaxWaveSpeed());
     }
 
-    void renderControlsWindow(Camera& camera) override {
+    void renderControlsWindow(Camera&) override {
         if (ImGui::Combo("Fluid Medium", &fluidTypeIdx_,
                          "Water (20 C)\0Maple / Corn Syrup\0SAE 30 Motor Oil\0Honey\0Mercury (Hg)\0")) {
             resetSimTime();
             reset();
-            configureCamera(camera);
         }
 
         float vIn = static_cast<float>(inletVelX_);
@@ -241,6 +301,10 @@ public:
         ImGui::Checkbox("Enable Oscillating Center Stirrer Jet", &enableStirrerJet_);
         ImGui::Checkbox("Show Velocity Vector Field", &showVelocityField_);
         ImGui::Checkbox("Show Flowing Tracer Particles", &showTracers_);
+        if (ImGui::Button("Drop FVM Surface Splash")) {
+            // Negative deltaH depresses the impact center and pushes an annular wave crest outward
+            fvmSurfaceGrid_.addWaterSplash(0.50, 0.50, -0.22, 0.65);
+        }
     }
 
     void renderPlotsWindow() override {
@@ -249,9 +313,20 @@ public:
             return;
         }
 
-        if (ImPlot::BeginPlot("Continuity Conservation: Inlet Flow Q_in(t) vs Measured Outlet Flow Q_out(t)", ImVec2(-1, 195))) {
+        ImGui::Checkbox("Auto-Fit Y-Axis", &autoFitYAxis_);
+        ImGui::SameLine();
+        ImGui::TextDisabled("(Uncheck to manually zoom/pan Y-axis)");
+        ImPlotCond yLimitCond = autoFitYAxis_ ? ImPlotCond_Always : ImPlotCond_Once;
+
+        auto [minQinIt, maxQinIt]   = std::minmax_element(qInHist_.begin(), qInHist_.end());
+        auto [minQoutIt, maxQoutIt] = std::minmax_element(qOutHist_.begin(), qOutHist_.end());
+        double qMin = std::min({0.0, *minQinIt, *minQoutIt});
+        double qMax = std::max({0.5, *maxQinIt, *maxQoutIt}) * 1.15;
+
+        if (ImPlot::BeginPlot("Continuity Conservation: Inlet Flow Q_in(t) vs Measured Outlet Flow Q_out(t)", ImVec2(-1, 185))) {
             ImPlot::SetupAxes("Time t (s)", "Volumetric Flow Rate Q (m^3/s)",
-                              ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                              ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_None);
+            ImPlot::SetupAxisLimits(ImAxis_Y1, qMin, qMax, yLimitCond);
             ImPlot::PlotLine("Inlet Q_in (m^3/s)", tHist_.data(), qInHist_.data(),
                              static_cast<int>(tHist_.size()));
             ImPlot::PlotLine("Outlet Q_out (m^3/s)", tHist_.data(), qOutHist_.data(),
@@ -259,9 +334,14 @@ public:
             ImPlot::EndPlot();
         }
 
-        if (ImPlot::BeginPlot("Breakthrough Curve: Outlet Dye Concentration C_out(t)", ImVec2(-1, 195))) {
+        auto [minCIt, maxCIt] = std::minmax_element(cOutHist_.begin(), cOutHist_.end());
+        double cMin = std::min(0.0, *minCIt);
+        double cMax = std::max(0.05, *maxCIt * 1.15);
+
+        if (ImPlot::BeginPlot("Breakthrough Curve: Outlet Dye Concentration C_out(t)", ImVec2(-1, 185))) {
             ImPlot::SetupAxes("Time t (s)", "Normalized Concentration C_out",
-                              ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                              ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_None);
+            ImPlot::SetupAxisLimits(ImAxis_Y1, cMin, cMax, yLimitCond);
             ImPlot::PlotLine("C_out(t)", tHist_.data(), cOutHist_.data(),
                              static_cast<int>(tHist_.size()));
             ImPlot::EndPlot();
@@ -270,7 +350,7 @@ public:
 
 protected:
     void configureCamera(Camera& camera) override {
-        camera.reset2D(0.0, 0.0, 3.2);
+        camera.reset3D({0.0, -0.5, 0.0}, 7.2, 28.0, 24.0);
     }
 
 private:
@@ -287,7 +367,9 @@ private:
     }
 
     dfsim::NavierStokes2D nsSolver_;
-    int fluidTypeIdx_ = 0;
+    dfsim::FiniteVolumeGrid fvmSurfaceGrid_;
+    int fluidTypeIdx_  = 0;
+    bool autoFitYAxis_ = true;
 
     double inletVelX_        = 2.2;
     double inletDyeConc_     = 1.0;

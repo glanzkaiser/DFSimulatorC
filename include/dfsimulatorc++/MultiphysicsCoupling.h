@@ -127,9 +127,9 @@ class FlexibleBowlMultiphysics {
 public:
     FlexibleBowlMultiphysics();
 
-    void reset();
-    void spawnCerealBatch(int count, bool is2D = true);
-    void step(double dt, bool is2D = true);
+    void reset(bool is2D = false);
+    void spawnCerealBatch(int count, bool is2D = false);
+    void step(double dt, bool is2D = false);
 
     double getBowlCenterY() const noexcept { return bowlBaseY_ - bowlDeflection_; }
     double getBowlDeflection() const noexcept { return bowlDeflection_; }
